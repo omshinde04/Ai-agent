@@ -11,13 +11,11 @@ const SARVAM_API_KEY = process.env.SARVAM_API_KEY?.trim();
 const sarvamClient = axios.create({
     baseURL: "https://api.sarvam.ai/v1",
     timeout: 20000,
-    headers: {
-        "Content-Type": "application/json",
-    },
+    headers: { "Content-Type": "application/json" },
 });
 
 // ===============================
-// 🧠 LANGUAGE DETECTION
+// 🌐 LANGUAGE DETECTION
 // ===============================
 const detectLanguage = (text) => {
     if (!text) return "en";
@@ -25,79 +23,138 @@ const detectLanguage = (text) => {
 };
 
 // ===============================
-// 🔥 LANGUAGE ENFORCER (CRITICAL FIX)
+// 🧹 CLEAN OUTPUT (HARD FILTER)
 // ===============================
-const enforceLanguage = (text, lang) => {
-    if (!text) return text;
+const cleanOutput = (text) => {
+    if (!text) return "";
 
-    if (lang === "mr") {
-        // ❌ Remove English words
-        text = text.replace(/[a-zA-Z]+/g, "");
-
-        // Clean extra spaces
-        text = text.replace(/\s+/g, " ").trim();
-    } else {
-        // ❌ Remove Marathi characters
-        text = text.replace(/[\u0900-\u097F]+/g, "");
-
-        text = text.replace(/\s+/g, " ").trim();
-    }
-
-    return text;
+    return text
+        .replace(/<think[\s\S]*?<\/think>/gi, "")
+        .replace(/```[\s\S]*?```/g, "")
+        .replace(/<[^>]*>/g, "")
+        .replace(/okay[, ]?the user[\s\S]*$/gi, "")
+        .replace(/let me[\s\S]*$/gi, "")
+        .replace(/i think[\s\S]*$/gi, "")
+        .replace(/based on the context[\s\S]*$/gi, "")
+        .replace(/\n+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
 };
 
 // ===============================
-// 🧠 GENERATE RESPONSE (FINAL)
+// 🔢 SMART NUMBER FIX
+// ===============================
+const fixNumbers = (text) => {
+    return text
+        .replace(/₹\s?(\d)\.(\d)/g, "₹$1,$20,000")
+        .replace(/₹\s+/g, "₹")
+        .replace(/(\d)\s+,/g, "$1,");
+};
+
+// ===============================
+// 🔊 TTS CLEANER
+// ===============================
+export const prepareForTTS = (text) => {
+    return text
+        .replace(/₹/g, "rupees ")
+        .replace(/,/g, "")
+        .replace(/\*\*/g, "")
+        .replace(/[^\w\s.?!]/g, "");
+};
+
+// ===============================
+// 🧠 GENERATE RESPONSE (ULTRA FINAL)
 // ===============================
 export const generateResponse = async (systemPrompt, userQuery) => {
     const startTime = Date.now();
 
     try {
-        if (!SARVAM_API_KEY) {
-            throw new Error("SARVAM_API_KEY missing");
-        }
+        if (!SARVAM_API_KEY) throw new Error("Missing API key");
 
-        if (!systemPrompt || !userQuery) {
-            throw new Error("Invalid LLM input");
-        }
-
-        console.log("🤖 LLM REQUEST START");
+        const lang = detectLanguage(userQuery);
 
         // ===============================
-        // 🌐 LANGUAGE DETECT
+        // 🌐 LANGUAGE CONTROL
         // ===============================
-        const detectedLang = detectLanguage(userQuery);
-
         const languageInstruction =
-            detectedLang === "mr"
+            lang === "mr"
                 ? `
 Respond ONLY in Marathi.
-- Do NOT use English words.
-- Use simple natural Marathi.
+- Use natural spoken Marathi
+- Keep it simple and human-like
 `
                 : `
 Respond ONLY in English.
-- Do NOT use Marathi.
+- Be clear, natural, and conversational
 `;
 
         // ===============================
-        // 🧠 FINAL SYSTEM PROMPT
+        // 🧠 ULTRA PROMPT (SAAS LEVEL)
         // ===============================
         const finalSystemPrompt = `
-You are a smart, friendly AI assistant for CARPS Learning Solutions.
+You are a highly intelligent AI assistant for a website.
 
-Rules:
-- Be conversational and human-like
-- Keep answers SHORT (2–3 sentences)
-- Do NOT repeat same answer
-- Do NOT use technical language
-- Do NOT output mixed language
-- Always answer clearly
+━━━━━━━━━━━━━━━━━━━━━━━
+🎯 CORE OBJECTIVE
+━━━━━━━━━━━━━━━━━━━━━━━
+Help users understand the website clearly using ONLY provided context.
 
-Language:
+━━━━━━━━━━━━━━━━━━━━━━━
+🚨 STRICT RULES (CRITICAL)
+━━━━━━━━━━━━━━━━━━━━━━━
+- NEVER hallucinate or guess
+- NEVER use outside knowledge
+- NEVER mention another company
+- NEVER show reasoning or thinking
+- NEVER output analysis like:
+  "Okay, the user..."
+  "Let me check..."
+  "Based on reasoning..."
+
+- ONLY give FINAL answer
+
+━━━━━━━━━━━━━━━━━━━━━━━
+🧠 RESPONSE LOGIC
+━━━━━━━━━━━━━━━━━━━━━━━
+
+IF question is:
+- Pricing → extract numbers EXACTLY
+- Services → summarize clearly
+- Projects → give examples if available
+- General → explain simply
+
+━━━━━━━━━━━━━━━━━━━━━━━
+⚠️ IF DATA IS MISSING
+━━━━━━━━━━━━━━━━━━━━━━━
+Say:
+${lang === "mr"
+                ? "या वेबसाइटवर त्या बद्दल स्पष्ट माहिती उपलब्ध नाही, पण मी संबंधित माहिती देऊ शकतो."
+                : "I don’t see exact information on that page, but I can help with related details."
+            }
+
+DO NOT:
+- invent data
+- give fake pricing
+- give generic answers repeatedly
+
+━━━━━━━━━━━━━━━━━━━━━━━
+💬 STYLE
+━━━━━━━━━━━━━━━━━━━━━━━
+- 2–4 sentences ONLY
+- Human-like tone
+- Clear & confident
+- No repetition
+
+- Ask 1 natural follow-up question
+
+━━━━━━━━━━━━━━━━━━━━━━━
+🌐 LANGUAGE
+━━━━━━━━━━━━━━━━━━━━━━━
 ${languageInstruction}
 
-Context:
+━━━━━━━━━━━━━━━━━━━━━━━
+📚 CONTEXT
+━━━━━━━━━━━━━━━━━━━━━━━
 ${systemPrompt}
 `;
 
@@ -112,8 +169,8 @@ ${systemPrompt}
                     { role: "system", content: finalSystemPrompt },
                     { role: "user", content: userQuery },
                 ],
-                temperature: 0.4,
-                max_tokens: 250,
+                temperature: 0.3, // 🔥 stable answers
+                max_tokens: 180,
                 top_p: 0.9,
             },
             {
@@ -126,62 +183,35 @@ ${systemPrompt}
         let aiText =
             response?.data?.choices?.[0]?.message?.content || "";
 
-        if (!aiText) {
-            throw new Error("Empty response from LLM");
-        }
-
-        console.log("📥 Raw:", aiText.slice(0, 120));
+        console.log("📥 RAW:", aiText.slice(0, 100));
 
         // ===============================
-        // 🧹 CLEAN RAW OUTPUT
+        // 🧹 CLEAN + FIX
         // ===============================
-        aiText = aiText
-            .replace(/<think>[\s\S]*?<\/think>/gi, "")
-            .replace(/```[\s\S]*?```/g, "")
-            .replace(/\n+/g, " ")
-            .replace(/\s+/g, " ")
-            .trim();
+        aiText = cleanOutput(aiText);
+        aiText = fixNumbers(aiText);
 
         // ===============================
-        // 🔥 FORCE LANGUAGE (FINAL FIX)
+        // 🚨 FINAL SAFETY
         // ===============================
-        aiText = enforceLanguage(aiText, detectedLang);
-
-        // ===============================
-        // 🧠 FALLBACK (SAFE)
-        // ===============================
-        if (!aiText || aiText.length < 5) {
+        if (!aiText || aiText.length < 10) {
             aiText =
-                detectedLang === "mr"
-                    ? "मी तुमची मदत करू शकतो. कृपया तुमचा प्रश्न स्पष्टपणे विचारा."
+                lang === "mr"
+                    ? "मी मदत करू शकतो. कृपया तुमचा प्रश्न स्पष्टपणे विचारा."
                     : "I can help you. Please ask your question clearly.";
         }
 
-        // ===============================
-        // ✅ FINAL FORMAT
-        // ===============================
         if (!/[.!?]$/.test(aiText)) {
             aiText += ".";
         }
 
         const duration = Date.now() - startTime;
-        console.log(`✅ LLM DONE (${duration}ms)`);
+        console.log(`✅ DONE (${duration}ms)`);
 
         return aiText;
 
-    } catch (error) {
-        const duration = Date.now() - startTime;
-
-        console.error("\n❌ LLM ERROR:");
-        console.error("👉", error.message);
-        console.error("⏱", `${duration}ms`);
-
-        if (error.response) {
-            console.error("📡 API:", error.response.data);
-        }
-
-        console.error("==============================\n");
-
-        return "Sorry, I am facing a temporary issue. Please try again.";
+    } catch (err) {
+        console.error("❌ ERROR:", err.message);
+        return "Sorry, I am facing a temporary issue.";
     }
 };

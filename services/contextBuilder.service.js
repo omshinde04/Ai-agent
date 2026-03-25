@@ -1,163 +1,184 @@
 import { searchSimilar } from "./vectorStore.service.js";
 
 // ===============================
-// 🔤 MARATHI → ENGLISH MAP (EXPANDED)
-// ===============================
-const marathiToEnglishMap = {
-    "प्रोग्राम": "program",
-    "कोर्स": "course",
-    "डेटा": "data",
-    "सायन्स": "science",
-    "ट्रेनिंग": "training",
-    "नेतृत्व": "leadership",
-    "कम्युनिकेशन": "communication",
-    "स्किल्स": "skills",
-    "माहिती": "information",
-    "इंटर्नशिप": "internship",
-    "काम": "work",
-    "शिकणे": "learning",
-};
-
-// ===============================
-// 🔁 NORMALIZE QUERY (SMART)
+// 🌍 LANGUAGE NORMALIZATION
 // ===============================
 const normalizeQuery = (query, language) => {
-    if (language !== "mr") return query;
+    let q = query.toLowerCase();
 
-    let normalized = query.toLowerCase();
+    // Marathi → English mapping (lightweight)
+    if (language === "mr") {
+        const map = {
+            "माहिती": "information",
+            "किंमत": "price",
+            "सेवा": "services",
+            "प्रोजेक्ट": "projects",
+        };
 
-    Object.keys(marathiToEnglishMap).forEach((mr) => {
-        const en = marathiToEnglishMap[mr];
-        normalized = normalized.replace(new RegExp(mr, "gi"), en);
-    });
+        Object.keys(map).forEach((k) => {
+            q = q.replace(new RegExp(k, "gi"), map[k]);
+        });
+    }
 
-    return normalized;
+    return q;
 };
 
 // ===============================
-// 🧠 BUILD CONTEXT (FINAL)
+// 🧠 REMOVE NOISE (GENERIC)
+// ===============================
+const isGarbage = (text) => {
+    const t = text.toLowerCase();
+
+    return (
+        t.includes("cookie") ||
+        t.includes("privacy policy") ||
+        t.includes("terms of use") ||
+        t.includes("all rights reserved") ||
+        t.length < 40
+    );
+};
+
+// ===============================
+// 🧠 SEMANTIC BOOST (GENERIC)
+// ===============================
+const semanticBoost = (chunk, query) => {
+    const text = chunk.content.toLowerCase();
+    const q = query.toLowerCase();
+
+    let boost = 0;
+
+    const words = q.split(" ").filter(w => w.length > 3);
+
+    words.forEach(word => {
+        if (text.includes(word)) boost += 0.2;
+    });
+
+    // detect numbers (pricing / stats)
+    if (/\d/.test(text)) boost += 0.1;
+
+    // detect headings
+    if (text.length < 300) boost += 0.1;
+
+    return chunk.score + boost;
+};
+
+// ===============================
+// 🧠 BUILD CONTEXT (UNIVERSAL)
 // ===============================
 export const buildContext = async (query, language = "en") => {
     const startTime = Date.now();
 
     try {
-        const cleanQuery = query.toLowerCase().trim();
-
-        // ===============================
-        // 🔥 NORMALIZED SEARCH QUERY
-        // ===============================
         const searchQuery = normalizeQuery(query, language);
 
         // ===============================
-        // 🔍 SEMANTIC SEARCH
+        // 🔍 VECTOR SEARCH
         // ===============================
-        let relevantChunks = await searchSimilar(searchQuery, 6);
+        let chunks = await searchSimilar(searchQuery, 12);
 
         // ===============================
-        // 🧠 SMART FILTER (LESS STRICT)
+        // 🔥 CLEAN + FILTER
         // ===============================
-        relevantChunks = relevantChunks.filter((chunk) => {
-            const text = chunk.toLowerCase();
-
-            return searchQuery
-                .split(" ")
-                .some((word) => word.length > 2 && text.includes(word));
+        chunks = chunks.filter(c => {
+            const text = c.content || "";
+            return !isGarbage(text);
         });
+
+        // ===============================
+        // 🔥 SEMANTIC RANKING (KEY)
+        // ===============================
+        chunks = chunks
+            .map(c => ({
+                ...c,
+                finalScore: semanticBoost(c, searchQuery)
+            }))
+            .sort((a, b) => b.finalScore - a.finalScore);
+
+        // ===============================
+        // 🔥 FALLBACK (CRITICAL)
+        // ===============================
+        if (chunks.length < 3) {
+            const fallback = await searchSimilar(query, 6);
+            chunks = [...chunks, ...fallback];
+        }
 
         // ===============================
         // 🔥 REMOVE DUPLICATES
         // ===============================
-        relevantChunks = [...new Set(relevantChunks)];
+        chunks = [
+            ...new Map(chunks.map(c => [c.content, c])).values()
+        ];
 
         // ===============================
-        // 🚨 FALLBACK (IMPROVED)
+        // 🧹 BUILD CONTEXT
         // ===============================
-        if (!relevantChunks.length) {
-            relevantChunks = [
-                "CARPS Learning Solutions provides structured internship programs, training in leadership, communication skills, and real-world corporate exposure for students and professionals."
-            ];
-        }
-
-        // ===============================
-        // 🧹 LIMIT CONTEXT
-        // ===============================
-        let contextualContent = relevantChunks
-            .slice(0, 4)
+        let context = chunks
+            .slice(0, 6)
+            .map(c => c.content)
             .join("\n\n")
             .replace(/\s+/g, " ")
-            .trim();
+            .trim()
+            .slice(0, 1800);
 
-        contextualContent = contextualContent.slice(0, 1000);
-
+        // ===============================
+        // 🌐 LANGUAGE
+        // ===============================
         const isMarathi = language === "mr";
 
-        // ===============================
-        // 🌐 LANGUAGE RULE (FIXED)
-        // ===============================
         const languageRule = isMarathi
-            ? `
-Respond ONLY in Marathi.
-- Use natural spoken Marathi (like human conversation)
-- You MAY use simple English terms if needed (like "internship", "course")
-- Do NOT repeat same sentence
-- Give slightly detailed answers when user asks again
-`
-            : `
-Respond ONLY in English.
-- Be natural and conversational
-`;
+            ? "Respond ONLY in Marathi. Be natural and conversational."
+            : "Respond ONLY in English. Be natural and conversational.";
 
         // ===============================
-        // 🧠 SYSTEM PROMPT (STRONG CONTROL)
+        // 🧠 FINAL SYSTEM PROMPT (GENERIC)
         // ===============================
         const systemPrompt = `
-You are a smart AI assistant for CARPS Learning Solutions.
+You are an intelligent AI assistant for a website.
 
-🎯 GOAL:
-Answer the user using ONLY the given context.
+🎯 OBJECTIVE:
+Help users understand the website content clearly and naturally.
 
 📌 RULES:
-- Answer EXACTLY what user asked
-- DO NOT repeat same company description again and again
-- DO NOT give generic answers
+- Use CONTEXT as main source
+- If context is weak → still guide user intelligently
+- NEVER hallucinate fake details
 - Keep answers SHORT (2–4 sentences)
-- Be human-like and conversational
-- If user asks again → give MORE DETAIL (not same answer)
+- Sound human, friendly, and confident
+- Avoid robotic or repetitive replies
 
-- If answer not found:
+- If user asks:
+  → about services → explain clearly
+  → about pricing → mention numbers if present
+  → about projects/products → give examples
+  → general question → summarize relevant info
+
+- If info not clearly available:
   ${isMarathi
-                ? "तुमच्या प्रश्नाबद्दल मर्यादित माहिती आहे, पण मी उपलब्ध माहितीवरून मदत करू शकतो."
-                : "I have limited info on that, but I can still guide you based on available details."
+                ? "पूर्ण माहिती उपलब्ध नाही, पण मी मदत करण्याचा प्रयत्न करतो."
+                : "Exact information is limited, but I’ll help based on available content."
             }
 
-- ALWAYS rephrase responses slightly
-- Ask 1 natural follow-up question
+- ALWAYS ask 1 follow-up question
 
 🌐 LANGUAGE:
 ${languageRule}
 
 📚 CONTEXT:
-${contextualContent}
+${context}
 `;
 
-        const userPrompt = query.trim();
-
-        const duration = Date.now() - startTime;
-        console.log(`⚡ Context built (${duration}ms)`);
+        console.log(`⚡ Context built (${Date.now() - startTime}ms)`);
 
         return {
             systemPrompt,
-            userQuery: userPrompt,
+            userQuery: query.trim(),
         };
 
     } catch (error) {
         console.error("❌ Context Builder Error:", error.message);
 
         return {
-            systemPrompt: `
-You are a helpful assistant for CARPS Learning Solutions.
-Respond clearly and briefly.
-`,
+            systemPrompt: "You are a helpful assistant.",
             userQuery: query,
         };
     }

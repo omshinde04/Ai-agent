@@ -20,6 +20,10 @@ export const generateEmbedding = async (text) => {
         throw new Error("Model not loaded");
     }
 
+    if (!text || text.length < 5) {
+        return new Array(384).fill(0); // avoid crashes
+    }
+
     const output = await embedder(text, {
         pooling: "mean",
         normalize: true,

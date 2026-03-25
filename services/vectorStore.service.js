@@ -1,7 +1,18 @@
 import { generateEmbedding } from "./embedding.service.js";
 import { loadWebsiteContent } from "./context.service.js";
 
+// ===============================
+// 🧠 IN-MEMORY VECTOR STORE
+// ===============================
 let vectorStore = [];
+
+// ===============================
+// 🧹 CLEAR VECTOR STORE (CRITICAL)
+// ===============================
+export const clearVectorStore = () => {
+    vectorStore = [];
+    console.log("🧹 Vector store cleared");
+};
 
 // ===============================
 // 🧠 SPLIT INTO CHUNKS
@@ -11,7 +22,11 @@ const splitIntoChunks = (text, chunkSize = 300) => {
     const chunks = [];
 
     for (let i = 0; i < words.length; i += chunkSize) {
-        chunks.push(words.slice(i, i + chunkSize).join(" "));
+        const chunk = words.slice(i, i + chunkSize).join(" ").trim();
+
+        if (chunk.length > 50) {
+            chunks.push(chunk);
+        }
     }
 
     return chunks;
@@ -23,24 +38,34 @@ const splitIntoChunks = (text, chunkSize = 300) => {
 export const buildVectorStore = async () => {
     console.log("📦 Building vector store...");
 
+    // 🔥 VERY IMPORTANT: clear old data
+    clearVectorStore();
+
     const content = loadWebsiteContent();
+
+    if (!content || content.length < 100) {
+        throw new Error("❌ No valid content to build vector store");
+    }
 
     const chunks = splitIntoChunks(content);
 
-    vectorStore = [];
-
     for (let i = 0; i < chunks.length; i++) {
-        const embedding = await generateEmbedding(chunks[i]);
+        try {
+            const embedding = await generateEmbedding(chunks[i]);
 
-        vectorStore.push({
-            text: chunks[i],
-            embedding,
-        });
+            vectorStore.push({
+                id: i,
+                content: chunks[i],
+                embedding,
+            });
 
-        console.log(`✅ Chunk ${i + 1}/${chunks.length} embedded`);
+            console.log(`✅ Chunk ${i + 1}/${chunks.length} embedded`);
+        } catch (err) {
+            console.warn(`⚠️ Failed embedding chunk ${i}`);
+        }
     }
 
-    console.log("🚀 Vector store ready");
+    console.log(`🚀 Vector store ready with ${vectorStore.length} chunks`);
 };
 
 // ===============================
@@ -58,16 +83,21 @@ const cosineSimilarity = (a, b) => {
 // ===============================
 // 🔎 SEARCH SIMILAR CHUNKS
 // ===============================
-export const searchSimilar = async (query, topK = 3) => {
+export const searchSimilar = async (query, topK = 5) => {
+    if (!vectorStore.length) {
+        console.warn("⚠️ Vector store is empty");
+        return [];
+    }
+
     const queryEmbedding = await generateEmbedding(query);
 
     const scored = vectorStore.map((item) => ({
-        text: item.text,
+        content: item.content,
         score: cosineSimilarity(queryEmbedding, item.embedding),
     }));
 
-    // sort highest first
+    // sort descending
     scored.sort((a, b) => b.score - a.score);
 
-    return scored.slice(0, topK).map((item) => item.text);
+    return scored.slice(0, topK);
 };
